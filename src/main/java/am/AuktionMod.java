@@ -2,6 +2,12 @@ package am;
 
 import com.google.gson.*;
 import com.mojang.brigadier.arguments.*;
+import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
+import net.minecraft.client.gui.screen.Screen;
+import net.minecraft.client.gui.widget.ButtonWidget;
+import net.minecraft.client.gui.widget.TextFieldWidget;
+import net.minecraft.client.option.KeyBinding;
+import net.minecraft.client.util.InputUtil;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
@@ -46,6 +52,11 @@ public class AuktionMod implements ClientModInitializer {
     @Override
     public void onInitializeClient() {
         load();
+        KeyBinding taste = KeyBindingHelper.registerKeyBinding(new KeyBinding(
+            "Auktions-Menü öffnen", InputUtil.Type.KEYSYM, 75, KeyBinding.Category.MISC)); // 75 = K
+        ClientTickEvents.END_CLIENT_TICK.register(c -> {
+            while (taste.wasPressed()) if (c.currentScreen == null) c.setScreen(new Menue());
+        });
         ClientReceiveMessageEvents.GAME.register((msg, overlay) -> {
             if (!overlay) zahlung(msg.getString(), false);
         });
@@ -71,6 +82,62 @@ public class AuktionMod implements ClientModInitializer {
                 .then(argument("wert", StringArgumentType.greedyString())
                     .executes(c -> set(StringArgumentType.getString(c, "option"),
                         StringArgumentType.getString(c, "wert"))))))));
+    }
+
+    private class Menue extends Screen {
+        private final String[] keys = {"titel", "name", "titelfarbe", "textfarbe", "hintergrund", "schrift", "x", "y", "groesse", "schatten"};
+        private final String[] labels = {"Titel", "Ingame-Name", "Titelfarbe", "Textfarbe", "Hintergrund", "Schriftart",
+            "Position X", "Position Y", "Größe", "Schatten (true/false)"};
+        private final TextFieldWidget[] felder = new TextFieldWidget[10];
+        private TextFieldWidget zeit, mindest;
+
+        Menue() { super(Text.literal("Auktion")); }
+
+        @Override
+        protected void init() {
+            JsonObject o = gson.toJsonTree(cfg).getAsJsonObject();
+            zeit = feld(0, "60");
+            mindest = feld(1, "0");
+            for (int i = 0; i < keys.length; i++) felder[i] = feld(i + 2, o.get(keys[i]).getAsString());
+            knopfUnten(0, "Speichern", () -> speichern());
+            knopfUnten(1, "Starten", () -> {
+                try {
+                    int sek = Integer.parseInt(zeit.getText().trim());
+                    long min = Long.parseLong(mindest.getText().trim());
+                    if (sek < 5 || sek > 86400 || min < 0) throw new NumberFormatException();
+                    speichern();
+                    if (start(sek, min) == 1) close();
+                } catch (NumberFormatException e) { say("Zeit (5-86400) oder Mindestgebot ungültig."); }
+            });
+            knopfUnten(2, "Beenden", () -> { if (laeuft) beenden(); close(); });
+        }
+
+        private TextFieldWidget feld(int i, String wert) {
+            var f = new TextFieldWidget(textRenderer, width / 2 - 155 + (i % 2) * 160, 32 + (i / 2) * 28, 150, 16, Text.empty());
+            f.setMaxLength(100);
+            f.setText(wert);
+            return addDrawableChild(f);
+        }
+
+        private void knopfUnten(int i, String label, Runnable aktion) {
+            addDrawableChild(ButtonWidget.builder(Text.literal(label), b -> aktion.run())
+                .dimensions(width / 2 - 155 + i * 105, 202, 100, 20).build());
+        }
+
+        private void speichern() {
+            for (int i = 0; i < keys.length; i++) set(keys[i], felder[i].getText().isBlank() && keys[i].equals("name") ? "-" : felder[i].getText());
+        }
+
+        @Override
+        public void render(DrawContext ctx, int mx, int my, float delta) {
+            super.render(ctx, mx, my, delta);
+            for (int i = 0; i < 12; i++)
+                ctx.drawTextWithShadow(textRenderer, i == 0 ? "Dauer in Sekunden" : i == 1 ? "Mindestgebot" : labels[i - 2],
+                    width / 2 - 155 + (i % 2) * 160, 22 + (i / 2) * 28, 0xFFFFFFFF);
+        }
+
+        @Override
+        public boolean shouldPause() { return false; }
     }
 
     private int start(int sekunden, long min) {
@@ -192,7 +259,7 @@ public class AuktionMod implements ClientModInitializer {
         try {
             cfg = gson.fromJson(o, Config.class);
             save();
-            say(option + " gespeichert.");
+            if (!(MinecraftClient.getInstance().currentScreen instanceof Menue)) say(option + " gespeichert.");
         } catch (JsonParseException | NumberFormatException e) { say("Ungültiger Wert."); }
         return 1;
     }
